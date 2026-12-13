@@ -4,14 +4,14 @@ on:
   push:
     branches:
       - main
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 jobs:
-  build-and-test:
+  build-and-publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - name: Checkout repository
@@ -21,7 +21,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
@@ -34,30 +33,6 @@ jobs:
 
       - name: Build application
         run: npm run build
-
-      - name: Upload built application
-        uses: actions/upload-artifact@v6
-        with:
-          name: angular-dist
-          path: dist/angular-example/browser
-
-  docker-publish:
-    needs: build-and-test
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Download built application
-        uses: actions/download-artifact@v6
-        with:
-          name: angular-dist
-          path: dist/angular-example/browser
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -78,3 +53,22 @@ jobs:
           tags: |
             ghcr.io/johansamoila1/ohjelmistoprosessin-automatisointi:latest
             ghcr.io/johansamoila1/ohjelmistoprosessin-automatisointi:${{ github.sha }}
+
+  deploy-and-verify:
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy container to Azure App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: opa-harjoitustyo-app
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          images: ghcr.io/johansamoila1/ohjelmistoprosessin-automatisointi:${{ github.sha }}
+
+      - name: Verify live deployment
+        timeout-minutes: 3
+        run: |
+          until curl -fsSL --max-time 15 "https://opa-harjoitustyo-app.azurewebsites.net" | grep -q '<app-root>'; do
+            sleep 10
+          done
